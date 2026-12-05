@@ -420,11 +420,33 @@ it("renders nested rich-only messages in order and retains sender attribution", 
     ],
   } satisfies NonNullable<Message["rich_message"]>;
   await receive(await inputBot(), mediaMessage({ rich_message: rich }));
+  // fork(telegram-inbound-rich-message): the agent body keeps rich Markdown fidelity.
   expect(agentInput()).toMatchObject({
     BodyForAgent:
-      "@openclaw_bot review\nRun summary\n1.\nCI clean\na^2+b^2=c^2\nChart\nOpenClaw\nTotal Q1\n42",
-    Body: expect.stringContaining("Alice (42001): @openclaw_bot review"),
+      "@openclaw_bot **review**\n\n**Run summary**\n\n- **1.** CI clean\n\n$$a^2+b^2=c^2$$" +
+      "\n\n<media:image>\nChart\n— OpenClaw\n\n| 42 |\n| --- |\nTotal **Q1**",
+    Body: expect.stringContaining("Alice (42001): @openclaw_bot **review**"),
   });
+});
+
+it("gates rich mentions on the plain flatten and ignores commands quoted in rich code", async () => {
+  // fork(telegram-inbound-rich-message): Markdown affixes stay out of mention gating, and a
+  // leading "/new" inside a code block reaches the agent as text instead of resetting the
+  // session (the plain flatten starts with "/new", which reads as a typed command).
+  const bot = await inputBot(mentionConfig(["\\btelegram\\b"]));
+  await receive(
+    bot,
+    mediaMessage({
+      rich_message: {
+        blocks: [
+          { type: "pre", text: "/new", language: "sh" },
+          { type: "paragraph", text: [{ type: "bold", text: "telegram" }, " what does this do?"] },
+        ],
+      },
+    }),
+  );
+  expect(agentInput()?.BodyForAgent).toBe("```sh\n/new\n```\n\n**telegram** what does this do?");
+  expect(agentInput()?.CommandSource).toBeUndefined();
 });
 
 it("activates rich mention patterns without activating non-text rich placeholders", async () => {

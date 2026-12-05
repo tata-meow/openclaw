@@ -53,6 +53,7 @@ import {
   type TelegramThreadSpec,
 } from "./bot/helpers.js";
 import { renderTelegramTextEntities } from "./bot/inbound-text-entities.js";
+import { renderRichCommandText, renderRichMessageToText } from "./bot/rich-render.js";
 import type { TelegramContext } from "./bot/types.js";
 import { resolveTelegramDirectPeerId } from "./dm-session-key.js";
 import {
@@ -142,7 +143,12 @@ export async function resolveTelegramInboundBody(params: {
     return null;
   }
   const allowForCommands = isGroup ? effectiveGroupAllow : effectiveDmAllow;
-  const hasControlCommandInMessage = hasControlCommand(messageTextParts.text, cfg, {
+  // fork(telegram-inbound-rich-message): a "/cmd" quoted inside a rich code or quote block
+  // is not a typed command, so rich messages detect commands on prose blocks only.
+  const commandText = msg.rich_message
+    ? renderRichCommandText(msg.rich_message)
+    : messageTextParts.text;
+  const hasControlCommandInMessage = hasControlCommand(commandText, cfg, {
     botUsername,
   });
   const commandGate = await resolveTelegramCommandIngressAuthorization({
@@ -194,9 +200,14 @@ export async function resolveTelegramInboundBody(params: {
   }
 
   const nonTextBody = resolveTelegramNonTextBody(msg);
-  const rawText = renderTelegramTextEntities(
-    messageTextParts.text,
-    messageTextParts.entities,
+  // fork(telegram-inbound-rich-message): the agent reads rich messages as full Markdown
+  // (GFM tables, $$ math, headings, quotes, lists, media placeholders). Mention gating,
+  // debounce, history and the message cache keep upstream's plain flatten from
+  // getTelegramTextParts, so Markdown affixes never reach the mention regexes.
+  const rawText = (
+    msg.rich_message
+      ? renderRichMessageToText(msg.rich_message, "markdown")
+      : renderTelegramTextEntities(messageTextParts.text, messageTextParts.entities)
   ).trim();
   // Only text and locations participate in the audio transcription preflight.
   const hasUserText = Boolean(rawText || nonTextBody?.kind === "location");
